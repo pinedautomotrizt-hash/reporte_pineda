@@ -12,7 +12,7 @@ const saleDate =
 const otDate =
   "STR_TO_DATE(NULLIF(TRIM(fec_apertura), ''), '%Y-%m-%d')";
 const otPrice =
-  "COALESCE(CAST(NULLIF(TRIM(precio_venta), '') AS DECIMAL(14,2)), 0)";
+  "COALESCE(CAST(NULLIF(REPLACE(TRIM(precio_venta), ',', ''), '') AS DECIMAL(14,2)), 0)";
 const amount = (column) =>
   `COALESCE(CAST(NULLIF(REPLACE(TRIM(${column}), ',', ''), '') AS DECIMAL(14,2)), 0)`;
 const isCreditNote =

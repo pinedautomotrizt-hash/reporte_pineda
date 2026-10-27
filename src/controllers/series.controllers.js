@@ -5,12 +5,13 @@ const otDateExpr =
   "STR_TO_DATE(NULLIF(TRIM(fec_apertura), ''), '%Y-%m-%d')";
 const otCloseDateExpr =
   "STR_TO_DATE(NULLIF(TRIM(fec_cierre), ''), '%Y-%m-%d')";
+// Montos con separador de miles ("1,497.22"): sin el REPLACE, CAST lee 1.
 const otPriceExpr =
-  "COALESCE(CAST(NULLIF(TRIM(precio_venta), '') AS DECIMAL(14,2)), 0)";
+  "COALESCE(CAST(NULLIF(REPLACE(TRIM(precio_venta), ',', ''), '') AS DECIMAL(14,2)), 0)";
 const otNetExpr =
-  "COALESCE(CAST(NULLIF(TRIM(valor_venta), '') AS DECIMAL(14,2)), 0)";
+  "COALESCE(CAST(NULLIF(REPLACE(TRIM(valor_venta), ',', ''), '') AS DECIMAL(14,2)), 0)";
 const otCostExpr =
-  "COALESCE(CAST(NULLIF(TRIM(costo), '') AS DECIMAL(14,2)), 0)";
+  "COALESCE(CAST(NULLIF(REPLACE(TRIM(costo), ',', ''), '') AS DECIMAL(14,2)), 0)";
 const isRepuesto =
   "UPPER(TRIM(origen_codigo)) IN ('REPUESTO', 'REPUESTOS', 'RPTO')";
 const isManoObra =

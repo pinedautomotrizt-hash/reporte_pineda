@@ -275,6 +275,7 @@ export async function getEmpresaDetalle(req, res, next) {
       tiempoMasRapidas,
       tiempoMasLentas,
       reprocesosDetalle,
+      reprocesosAnioRows,
       porEstado,
       porServicio,
       porTipoOt,
@@ -454,6 +455,37 @@ export async function getEmpresaDetalle(req, res, next) {
         `,
         params,
       ),
+      // Reprocesos de todo el año del filtro, con su mes: alimenta el modal que
+      // se abre al hacer clic en un mes del grafico "Evolución mensual" (que
+      // muestra los 12 meses, no solo el mes filtrado). Misma regla de
+      // reproceso (isReprocesoOt) y mismo filtro de sede que la linea del grafico.
+      query(
+        `
+          SELECT
+            nro_orden,
+            MONTH(MIN(${otDateExpr})) AS mes,
+            MAX(NULLIF(TRIM(placa), '')) AS placa,
+            MAX(NULLIF(TRIM(marca), '')) AS marca,
+            MAX(NULLIF(TRIM(modelo), '')) AS modelo,
+            MAX(NULLIF(TRIM(local_nombre), '')) AS local_nombre,
+            DATE_FORMAT(MIN(${otDateExpr}), '%Y-%m-%d') AS fecha_apertura,
+            DATE_FORMAT(MAX(STR_TO_DATE(NULLIF(TRIM(fec_cierre), ''), '%Y-%m-%d')), '%Y-%m-%d') AS fecha_cierre,
+            MAX(UPPER(TRIM(estado))) AS estado,
+            MAX(NULLIF(TRIM(asesor), '')) AS asesor,
+            MAX(NULLIF(TRIM(tecnico_asignado), '')) AS tecnico,
+            MAX(NULLIF(TRIM(kilometraje_real), '')) AS kilometraje,
+            GROUP_CONCAT(DISTINCT CASE WHEN ${isManoObraLinea} THEN NULLIF(TRIM(actividad), '') END
+              ORDER BY TRIM(actividad) SEPARATOR ' · ') AS trabajos
+          FROM orden_trabajo
+          WHERE ${whereEmpresa}
+            AND ${otDateExpr} >= :yearStart AND ${otDateExpr} < DATE_ADD(:yearStart, INTERVAL 1 YEAR)
+            AND ${isReprocesoOt}
+            ${whereLocal}
+          GROUP BY nro_orden
+          ORDER BY fecha_apertura, nro_orden
+        `,
+        params,
+      ),
       query(
         `
           SELECT UPPER(TRIM(estado)) AS estado, COUNT(DISTINCT nro_orden) AS unidades
@@ -623,6 +655,68 @@ export async function getEmpresaDetalle(req, res, next) {
         )
       : [];
 
+    // Para cada reproceso, la OT anterior (no reproceso) de la misma placa y
+    // empresa: es el trabajo que probablemente se esta reprocesando. Se busca
+    // en una sola consulta para todas las placas del año (no una por fila).
+    const placasReproceso = [...new Set(reprocesosAnioRows.map((row) => row.placa).filter(Boolean))];
+    const otPreviasRows = placasReproceso.length
+      ? await query(
+          `
+            SELECT
+              nro_orden,
+              MAX(NULLIF(TRIM(placa), '')) AS placa,
+              DATE_FORMAT(MIN(${otDateExpr}), '%Y-%m-%d') AS fecha_apertura,
+              MAX(NULLIF(TRIM(tipo_ot), '')) AS tipo_ot,
+              MAX(NULLIF(TRIM(asesor), '')) AS asesor,
+              MAX(NULLIF(TRIM(tecnico_asignado), '')) AS tecnico
+            FROM orden_trabajo
+            WHERE ${whereEmpresa}
+              AND TRIM(placa) IN (${placasReproceso.map((_, i) => `:placa${i}`).join(", ")})
+              AND NOT (${isReprocesoOt})
+              AND ${otDateExpr} >= DATE_SUB(:yearStart, INTERVAL 6 MONTH)
+              AND ${otDateExpr} < DATE_ADD(:yearStart, INTERVAL 1 YEAR)
+            GROUP BY nro_orden
+          `,
+          {
+            ...params,
+            ...Object.fromEntries(placasReproceso.map((placa, i) => [`placa${i}`, placa])),
+          },
+        )
+      : [];
+    const otPreviasPorPlaca = new Map();
+    otPreviasRows.forEach((row) => {
+      const lista = otPreviasPorPlaca.get(row.placa) || [];
+      lista.push(row);
+      otPreviasPorPlaca.set(row.placa, lista);
+    });
+    const reprocesosAnio = reprocesosAnioRows.map((row) => {
+      // La mas reciente con fecha estrictamente anterior al reproceso (o del
+      // mismo dia pero con numero de OT menor, por si se abrieron el mismo dia).
+      const anterior = (otPreviasPorPlaca.get(row.placa) || [])
+        .filter((ot) => ot.fecha_apertura < row.fecha_apertura
+          || (ot.fecha_apertura === row.fecha_apertura && ot.nro_orden < row.nro_orden))
+        .sort((a, b) => (a.fecha_apertura === b.fecha_apertura
+          ? String(b.nro_orden).localeCompare(String(a.nro_orden))
+          : b.fecha_apertura.localeCompare(a.fecha_apertura)))[0];
+      const diasDesdeAnterior = anterior
+        ? Math.round((new Date(row.fecha_apertura) - new Date(anterior.fecha_apertura)) / 86400000)
+        : null;
+      return {
+        ...row,
+        mes: Number(row.mes),
+        ot_anterior: anterior
+          ? {
+              nro_orden: anterior.nro_orden,
+              fecha_apertura: anterior.fecha_apertura,
+              tipo_ot: anterior.tipo_ot,
+              asesor: anterior.asesor,
+              tecnico: anterior.tecnico,
+              dias: diasDesdeAnterior,
+            }
+          : null,
+      };
+    });
+
     const evolucionPorMes = new Map(
       evolucionMensualRows.map((row) => [Number(row.mes), row]),
     );
@@ -711,6 +805,7 @@ export async function getEmpresaDetalle(req, res, next) {
         masLentas: tiempoMasLentas,
       },
       reprocesosDetalle,
+      reprocesosAnio,
       porEstado,
       porServicio,
       porTipoOt,

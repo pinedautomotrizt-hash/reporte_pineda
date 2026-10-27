@@ -4,7 +4,7 @@ import { parseFilters, localClause } from "../utils/expresiones.js";
 const otDateExpr =
   "STR_TO_DATE(NULLIF(TRIM(fec_apertura), ''), '%Y-%m-%d')";
 const otPriceExpr =
-  "CAST(NULLIF(TRIM(precio_venta), '') AS DECIMAL(14,2))";
+  "CAST(NULLIF(REPLACE(TRIM(precio_venta), ',', ''), '') AS DECIMAL(14,2))";
 const saleDateExpr =
   "STR_TO_DATE(NULLIF(TRIM(fec_documento), ''), '%Y-%m-%d')";
 const saleDecimal = (column) =>

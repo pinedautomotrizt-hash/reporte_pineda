@@ -8,6 +8,8 @@ import getImportacionHistorial from "../controllers/importacionHistorial.control
 import getDashboardResumen from "../controllers/resumen.controllers.js";
 import getDashboardSeries, { getModelosPorMarca, getPendientesAperturados } from "../controllers/series.controllers.js";
 import getEmpresasResumen, { getEmpresaDetalle } from "../controllers/empresas.controllers.js";
+import getMargen from "../controllers/margen.controllers.js";
+import getPlanchadoPintura from "../controllers/planchadoPintura.controllers.js";
 import exportarReporteFacturacion from "../controllers/reportesFacturacion.controllers.js";
 import { login, refresh, me, logout } from "../controllers/auth.controllers.js";
 import {
@@ -96,6 +98,8 @@ router.get("/dashboard/facturacion", getRegistroVentaDashboard);
 router.get("/dashboard/asesores", getRegistroVentaAsesores);
 router.get("/dashboard/resumen-mensual", getRegistroVentaResumenMensual);
 router.get("/dashboard/proyeccion-anual", getProyeccionAnual);
+router.get("/dashboard/margen", getMargen);
+router.get("/dashboard/planchado-pintura", getPlanchadoPintura);
 router.get("/dashboard/retencion", getRetencionClientes);
 router.get("/dashboard/asesor-personal", getAsesorPersonalDashboard);
 router.get("/dashboard/empresas", getEmpresasResumen);
