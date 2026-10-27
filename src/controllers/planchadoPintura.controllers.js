@@ -84,6 +84,7 @@ function armarOts(lineas) {
         horas: 0,
         venta: 0,
         capas: new Map(),
+        lineas: [],
       };
       mapa.set(linea.nro_orden, ot);
     }
@@ -95,6 +96,13 @@ function armarOts(lineas) {
     ot.venta += venta;
     const capa = capaDe(linea.actividad);
     ot.capas.set(capa, (ot.capas.get(capa) || 0) + venta);
+    ot.lineas.push({
+      capa,
+      actividad: String(linea.actividad || "").trim() || codigo,
+      tipo: /REPUESTO|RPTO/i.test(String(linea.origen_codigo || "")) ? "Repuesto" : "Servicio",
+      cantidad,
+      venta,
+    });
   });
 
   return [...mapa.values()].map((ot) => {
@@ -139,7 +147,7 @@ export default async function getPlanchadoPintura(req, res, next) {
     const lineas = await query(
       `
         SELECT local_nombre, nro_orden, fec_apertura, fec_cierre, cliente_nombre, grupo_cliente, subtipo_ot,
-               placa, marca, modelo, codigo_actividad, actividad,
+               placa, marca, modelo, origen_codigo, codigo_actividad, actividad,
                ${decimal("cantidad")} AS cantidad, ${decimal("valor_venta")} AS venta
         FROM orden_trabajo
         WHERE ${esCyP}
@@ -156,15 +164,39 @@ export default async function getPlanchadoPintura(req, res, next) {
     const mesAnterior = new Date(anio, mes - 2, 1);
     const claveAnterior = `${mesAnterior.getFullYear()}-${String(mesAnterior.getMonth() + 1).padStart(2, "0")}`;
 
+    // Por capa: totales + desglose de lo que se hizo (actividades) y en que OT.
     const capas = new Map();
     delMes.forEach((ot) => {
       ot.capas.forEach((venta, capa) => {
-        const actual = capas.get(capa) || { id: capa, ots: 0, venta: 0 };
+        const actual = capas.get(capa) || { id: capa, ots: 0, venta: 0, actividades: new Map(), detalleOts: [] };
         actual.ots += 1;
         actual.venta += venta;
+        const propias = ot.lineas.filter((linea) => linea.capa === capa);
+        propias.forEach((linea) => {
+          const clave = `${linea.tipo}|${linea.actividad.toUpperCase()}`;
+          const act = actual.actividades.get(clave) || { actividad: linea.actividad, tipo: linea.tipo, ots: new Set(), cantidad: 0, venta: 0 };
+          act.ots.add(ot.ot);
+          act.cantidad += linea.cantidad;
+          act.venta += linea.venta;
+          actual.actividades.set(clave, act);
+        });
+        actual.detalleOts.push({
+          ot: ot.ot, sede: ot.sede, cliente: ot.cliente, placa: ot.placa, modelo: ot.modelo, zona: ot.zona,
+          recepcion: ot.recepcion, lt: ot.lt, venta,
+          trabajos: propias.map((linea) => linea.actividad),
+        });
         capas.set(capa, actual);
       });
     });
+    const capasRespuesta = [...capas.values()].map((capa) => ({
+      id: capa.id,
+      ots: capa.ots,
+      venta: capa.venta,
+      actividades: [...capa.actividades.values()]
+        .map((act) => ({ ...act, ots: act.ots.size }))
+        .sort((a, b) => b.venta - a.venta || b.ots - a.ots),
+      detalleOts: capa.detalleOts.sort((a, b) => b.venta - a.venta),
+    }));
 
     const hoy = new Date();
     const abiertas = ots
@@ -188,7 +220,7 @@ export default async function getPlanchadoPintura(req, res, next) {
       porZona: orden(agrupar(delMes, "zona")),
       porCliente: orden(agrupar(delMes, "tipoCliente")),
       porSede: orden(agrupar(delMes, "sede")),
-      capas: [...capas.values()],
+      capas: capasRespuesta,
       evolucion: agrupar(ots, "mes").sort((a, b) => a.clave.localeCompare(b.clave)),
       abiertas,
     });
