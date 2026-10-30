@@ -56,6 +56,17 @@ function tipoCliente(grupo, nombre) {
   return "Particulares";
 }
 
+// Cliente empresa = tiene grupo en el origen (seguros, flotas, ...) o, si viene
+// como NINGUNO, su nombre es una razon social. Mismo criterio que el modulo
+// Empresas (grupoClienteEfectivo en empresas.controllers.js).
+const RAZON_SOCIAL = / (SAC|SAA|SRL|SCRL|SCS|EIRL|SA) |SOCIEDAD ANONIMA|EMPRESA INDIVIDUAL DE RESPONSABILIDAD LIMITADA/;
+function esEmpresa(grupo, nombre) {
+  const g = String(grupo || "").trim().toUpperCase();
+  if (g && g !== "NINGUNO") return true;
+  const n = ` ${String(nombre || "").toUpperCase().replace(/\./g, "").replace(/-/g, " ").trim()} `;
+  return RAZON_SOCIAL.test(n);
+}
+
 const dias = (desde, hasta) => Math.round((hasta - desde) / 86400000);
 const fecha = (texto) => {
   const valor = String(texto || "").trim();
@@ -75,7 +86,8 @@ function armarOts(lineas) {
         mes: String(linea.fec_apertura).slice(0, 7),
         recepcion,
         fin: fecha(linea.fec_cierre),
-        cliente: linea.cliente_nombre,
+        cliente: String(linea.cliente_nombre || "").trim(),
+        esEmpresa: esEmpresa(linea.grupo_cliente, linea.cliente_nombre),
         tipoCliente: tipoCliente(linea.grupo_cliente, linea.cliente_nombre),
         zona: String(linea.subtipo_ot || "").trim() || "Sin zona",
         placa: linea.placa,
@@ -158,7 +170,20 @@ export default async function getPlanchadoPintura(req, res, next) {
       params,
     );
 
-    const ots = armarOts(lineas);
+    const todas = armarOts(lineas);
+
+    // Empresas con OT de CyP en los 12 meses (para el filtro), de mas a menos OT.
+    const conteo = new Map();
+    todas.filter((ot) => ot.esEmpresa && ot.cliente).forEach((ot) => {
+      const actual = conteo.get(ot.cliente) || { nombre: ot.cliente, tipo: ot.tipoCliente, ots: 0, otsMes: 0 };
+      actual.ots += 1;
+      if (ot.mes === month) actual.otsMes += 1;
+      conteo.set(ot.cliente, actual);
+    });
+    const empresas = [...conteo.values()].sort((a, b) => b.ots - a.ots || a.nombre.localeCompare(b.nombre));
+
+    const empresa = String(req.query.empresa || "").trim();
+    const ots = empresa ? todas.filter((ot) => ot.cliente === empresa) : todas;
     const delMes = ots.filter((ot) => ot.mes === month);
     const [anio, mes] = month.split("-").map(Number);
     const mesAnterior = new Date(anio, mes - 2, 1);
@@ -211,6 +236,8 @@ export default async function getPlanchadoPintura(req, res, next) {
 
     res.json({
       month,
+      empresa: empresa || null,
+      empresas,
       targets: TARGETS,
       resumen: resumir(delMes),
       anterior: resumir(ots.filter((ot) => ot.mes === claveAnterior)),
