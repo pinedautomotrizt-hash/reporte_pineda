@@ -1239,7 +1239,38 @@ const getProyeccionAnual = async (req, res, next) => {
       `,
     );
 
-    res.json({ filas: rows, unidades, reprocesos, cobertura, metas: METAS_ANUALES });
+    // Facturacion por dia del mes en curso, de este año y del anterior: la
+    // variacion del mes que aun no cierra se compara contra los MISMOS dias del
+    // año pasado (1 al ultimo dia cargado), no contra el mes anterior completo.
+    const hoy = new Date();
+    const inicioMes = (anio) => `${anio}-${String(hoy.getMonth() + 1).padStart(2, "0")}-01`;
+    const finMes = (anio) => {
+      const siguiente = new Date(anio, hoy.getMonth() + 1, 1);
+      return `${siguiente.getFullYear()}-${String(siguiente.getMonth() + 1).padStart(2, "0")}-01`;
+    };
+    const mesEnCurso = await query(
+      `
+        SELECT local_nombre,
+               YEAR(fecha_documento) AS anio,
+               DAY(fecha_documento) AS dia,
+               SUM(sin_igv) AS facturado
+          FROM (${dedupedDocuments(`
+            ((${saleDate} >= :iniActual AND ${saleDate} < :finActual)
+              OR (${saleDate} >= :iniAnterior AND ${saleDate} < :finAnterior))
+            AND ${validDocument}
+          `)}) documentos
+         GROUP BY local_nombre, YEAR(fecha_documento), DAY(fecha_documento)
+         ORDER BY local_nombre, anio, dia
+      `,
+      {
+        iniActual: inicioMes(hoy.getFullYear()),
+        finActual: finMes(hoy.getFullYear()),
+        iniAnterior: inicioMes(hoy.getFullYear() - 1),
+        finAnterior: finMes(hoy.getFullYear() - 1),
+      },
+    );
+
+    res.json({ filas: rows, unidades, reprocesos, cobertura, mesEnCurso, metas: METAS_ANUALES });
   } catch (error) {
     next(error);
   }
