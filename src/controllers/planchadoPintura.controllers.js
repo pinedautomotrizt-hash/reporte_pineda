@@ -11,7 +11,10 @@ import { parseFilters, localClause } from "../utils/expresiones.js";
 //   dias por nivel.
 // - Lead time = dias desde la apertura (recepcion) hasta el cierre de la OT;
 //   el sistema no registra aprobacion, inicio ni entrega real.
-// - El mes se toma por fecha de recepcion, igual que el formato.
+// - Dos meses por OT: "recibidas" y "en taller" van por mes de recepcion; la
+//   produccion (terminadas, lead time, paños, horas, venta y partes) va por
+//   mes de cierre, para que una OT abierta en octubre y cerrada en noviembre
+//   sume en noviembre.
 const TARGETS = Object.freeze({ LIGERO: 4, MEDIANO: 8, PESADO: 16 });
 const esCyP = "UPPER(tipo_ot) LIKE '%CARROCERIA%'";
 const decimal = (column) => `COALESCE(CAST(NULLIF(REPLACE(TRIM(${column}), ',', ''), '') AS DECIMAL(14,2)), 0)`;
@@ -80,12 +83,14 @@ function armarOts(lineas) {
     let ot = mapa.get(linea.nro_orden);
     if (!ot) {
       const recepcion = fecha(linea.fec_apertura);
+      const fin = fecha(linea.fec_cierre);
       ot = {
         ot: linea.nro_orden,
         sede: linea.local_nombre,
         mes: String(linea.fec_apertura).slice(0, 7),
+        mesCierre: fin ? String(linea.fec_cierre).trim().slice(0, 7) : null,
         recepcion,
-        fin: fecha(linea.fec_cierre),
+        fin,
         cliente: String(linea.cliente_nombre || "").trim(),
         esEmpresa: esEmpresa(linea.grupo_cliente, linea.cliente_nombre),
         tipoCliente: tipoCliente(linea.grupo_cliente, linea.cliente_nombre),
@@ -125,28 +130,30 @@ function armarOts(lineas) {
   });
 }
 
-function resumir(ots) {
-  const cerradas = ots.filter((ot) => ot.lt !== null);
+// recibidas = OT recibidas en el periodo; cerradas = OT cerradas en el periodo.
+function resumir(recibidas, cerradas) {
+  const conLt = cerradas.filter((ot) => ot.lt !== null);
   return {
-    recibidas: ots.length,
+    recibidas: recibidas.length,
     terminadas: cerradas.length,
-    enTaller: ots.length - cerradas.length,
-    ltPromedio: cerradas.length ? cerradas.reduce((s, ot) => s + ot.lt, 0) / cerradas.length : null,
-    pctTarget: cerradas.length ? cerradas.filter((ot) => ot.dentro).length / cerradas.length : null,
-    panos: ots.reduce((s, ot) => s + ot.panos, 0),
-    horas: ots.reduce((s, ot) => s + ot.horas, 0),
-    venta: ots.reduce((s, ot) => s + ot.venta, 0),
+    enTaller: recibidas.filter((ot) => !ot.fin).length,
+    ltPromedio: conLt.length ? conLt.reduce((s, ot) => s + ot.lt, 0) / conLt.length : null,
+    pctTarget: conLt.length ? conLt.filter((ot) => ot.dentro).length / conLt.length : null,
+    panos: cerradas.reduce((s, ot) => s + ot.panos, 0),
+    horas: cerradas.reduce((s, ot) => s + ot.horas, 0),
+    venta: cerradas.reduce((s, ot) => s + ot.venta, 0),
   };
 }
 
-function agrupar(ots, clave) {
+function agrupar(recibidas, cerradas, clave, claveCerradas = clave) {
   const mapa = new Map();
-  ots.forEach((ot) => {
-    const k = ot[clave];
-    if (!mapa.has(k)) mapa.set(k, []);
-    mapa.get(k).push(ot);
-  });
-  return [...mapa.entries()].map(([k, grupo]) => ({ clave: k, ...resumir(grupo) }));
+  const grupo = (k) => {
+    if (!mapa.has(k)) mapa.set(k, { recibidas: [], cerradas: [] });
+    return mapa.get(k);
+  };
+  recibidas.forEach((ot) => grupo(ot[clave]).recibidas.push(ot));
+  cerradas.forEach((ot) => grupo(ot[claveCerradas]).cerradas.push(ot));
+  return [...mapa.entries()].map(([k, g]) => ({ clave: k, ...resumir(g.recibidas, g.cerradas) }));
 }
 
 export default async function getPlanchadoPintura(req, res, next) {
@@ -155,7 +162,8 @@ export default async function getPlanchadoPintura(req, res, next) {
     const whereLocal = localClause(local);
     const params = { start, local };
 
-    // 12 meses hasta el mes filtrado (para la evolucion) + OT abiertas.
+    // 12 meses hasta el mes filtrado (para la evolucion): OT recibidas o
+    // cerradas en ese rango (una OT cerrada en el rango pudo abrirse antes).
     const lineas = await query(
       `
         SELECT local_nombre, nro_orden, fec_apertura, fec_cierre, cliente_nombre, grupo_cliente, subtipo_ot,
@@ -163,35 +171,46 @@ export default async function getPlanchadoPintura(req, res, next) {
                ${decimal("cantidad")} AS cantidad, ${decimal("valor_venta")} AS venta
         FROM orden_trabajo
         WHERE ${esCyP}
-          AND fec_apertura >= DATE_FORMAT(DATE_SUB(:start, INTERVAL 11 MONTH), '%Y-%m-01')
-          AND fec_apertura < DATE_ADD(:start, INTERVAL 1 MONTH)
+          AND (
+            (fec_apertura >= DATE_FORMAT(DATE_SUB(:start, INTERVAL 11 MONTH), '%Y-%m-01')
+              AND fec_apertura < DATE_ADD(:start, INTERVAL 1 MONTH))
+            OR (fec_cierre >= DATE_FORMAT(DATE_SUB(:start, INTERVAL 11 MONTH), '%Y-%m-01')
+              AND fec_cierre < DATE_ADD(:start, INTERVAL 1 MONTH))
+          )
           ${whereLocal}
       `,
       params,
     );
 
     const todas = armarOts(lineas);
+    const [anio, mes] = month.split("-").map(Number);
+    const claveMes = (offset) => {
+      const d = new Date(anio, mes - 1 + offset, 1);
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+    };
+    const primerMes = claveMes(-11);
+    const enRango = (k) => k && k >= primerMes && k <= month;
 
     // Empresas con OT de CyP en los 12 meses (para el filtro), de mas a menos OT.
     const conteo = new Map();
     todas.filter((ot) => ot.esEmpresa && ot.cliente).forEach((ot) => {
       const actual = conteo.get(ot.cliente) || { nombre: ot.cliente, tipo: ot.tipoCliente, ots: 0, otsMes: 0 };
       actual.ots += 1;
-      if (ot.mes === month) actual.otsMes += 1;
+      if (ot.mes === month || ot.mesCierre === month) actual.otsMes += 1;
       conteo.set(ot.cliente, actual);
     });
     const empresas = [...conteo.values()].sort((a, b) => b.ots - a.ots || a.nombre.localeCompare(b.nombre));
 
     const empresa = String(req.query.empresa || "").trim();
     const ots = empresa ? todas.filter((ot) => ot.cliente === empresa) : todas;
-    const delMes = ots.filter((ot) => ot.mes === month);
-    const [anio, mes] = month.split("-").map(Number);
-    const mesAnterior = new Date(anio, mes - 2, 1);
-    const claveAnterior = `${mesAnterior.getFullYear()}-${String(mesAnterior.getMonth() + 1).padStart(2, "0")}`;
+    const recibidasMes = ots.filter((ot) => ot.mes === month);
+    const cerradasMes = ots.filter((ot) => ot.mesCierre === month);
+    const claveAnterior = claveMes(-1);
 
-    // Por capa: totales + desglose de lo que se hizo (actividades) y en que OT.
+    // Por capa (trabajos de las OT cerradas en el mes): totales + desglose de
+    // lo que se hizo (actividades) y en que OT.
     const capas = new Map();
-    delMes.forEach((ot) => {
+    cerradasMes.forEach((ot) => {
       ot.capas.forEach((venta, capa) => {
         const actual = capas.get(capa) || { id: capa, ots: 0, venta: 0, actividades: new Map(), detalleOts: [] };
         actual.ots += 1;
@@ -225,7 +244,7 @@ export default async function getPlanchadoPintura(req, res, next) {
 
     const hoy = new Date();
     const abiertas = ots
-      .filter((ot) => !ot.fin)
+      .filter((ot) => !ot.fin && enRango(ot.mes))
       .map((ot) => ({
         ot: ot.ot, sede: ot.sede, cliente: ot.cliente, tipoCliente: ot.tipoCliente, placa: ot.placa, modelo: ot.modelo,
         recepcion: ot.recepcion, dias: ot.recepcion ? dias(ot.recepcion, hoy) : null, nivel: ot.nivel,
@@ -239,16 +258,18 @@ export default async function getPlanchadoPintura(req, res, next) {
       empresa: empresa || null,
       empresas,
       targets: TARGETS,
-      resumen: resumir(delMes),
-      anterior: resumir(ots.filter((ot) => ot.mes === claveAnterior)),
+      resumen: resumir(recibidasMes, cerradasMes),
+      anterior: resumir(ots.filter((ot) => ot.mes === claveAnterior), ots.filter((ot) => ot.mesCierre === claveAnterior)),
       porNivel: ["LIGERO", "MEDIANO", "PESADO"].map((nivel) => ({
-        nivel, target: TARGETS[nivel], ...resumir(delMes.filter((ot) => ot.nivelKpi === nivel)),
+        nivel, target: TARGETS[nivel],
+        ...resumir(recibidasMes.filter((ot) => ot.nivelKpi === nivel), cerradasMes.filter((ot) => ot.nivelKpi === nivel)),
       })),
-      porZona: orden(agrupar(delMes, "zona")),
-      porCliente: orden(agrupar(delMes, "tipoCliente")),
-      porSede: orden(agrupar(delMes, "sede")),
+      porZona: orden(agrupar(recibidasMes, cerradasMes, "zona")),
+      porCliente: orden(agrupar(recibidasMes, cerradasMes, "tipoCliente")),
+      porSede: orden(agrupar(recibidasMes, cerradasMes, "sede")),
       capas: capasRespuesta,
-      evolucion: agrupar(ots, "mes").sort((a, b) => a.clave.localeCompare(b.clave)),
+      evolucion: agrupar(ots.filter((ot) => enRango(ot.mes)), ots.filter((ot) => enRango(ot.mesCierre)), "mes", "mesCierre")
+        .sort((a, b) => a.clave.localeCompare(b.clave)),
       abiertas,
     });
   } catch (error) {
