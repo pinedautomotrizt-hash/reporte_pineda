@@ -380,13 +380,15 @@ export const getFacturacionMarca = async (req, res, next) => {
 
     const [porMes, porSede, porModelo, totales] = await Promise.all([
       query(
-        `SELECT YEAR(${otCloseDateExpr}) AS anio, MONTH(${otCloseDateExpr}) AS mes, SUM(${otNetExpr}) AS venta
+        `SELECT YEAR(${otCloseDateExpr}) AS anio, MONTH(${otCloseDateExpr}) AS mes, SUM(${otNetExpr}) AS venta,
+                COUNT(DISTINCT NULLIF(TRIM(placa), '')) AS unidades
          ${base} GROUP BY 1, 2`,
         params,
       ),
       query(
         `SELECT YEAR(${otCloseDateExpr}) AS anio, local_nombre AS sede,
-                COUNT(DISTINCT nro_orden) AS ots, SUM(${otNetExpr}) AS venta
+                COUNT(DISTINCT nro_orden) AS ots, COUNT(DISTINCT NULLIF(TRIM(placa), '')) AS unidades,
+                SUM(${otNetExpr}) AS venta
          ${base} GROUP BY 1, 2`,
         params,
       ),
@@ -407,16 +409,18 @@ export const getFacturacionMarca = async (req, res, next) => {
     const n = (v) => Number(v || 0);
     const porAnio = anios.map((anio) => {
       const t = totales.find((f) => n(f.anio) === anio) || {};
-      const meses = Array.from({ length: 12 }, (_, i) =>
-        n(porMes.find((f) => n(f.anio) === anio && n(f.mes) === i + 1)?.venta));
+      const delMes = (i) => porMes.find((f) => n(f.anio) === anio && n(f.mes) === i + 1);
+      const meses = Array.from({ length: 12 }, (_, i) => n(delMes(i)?.venta));
+      const unidadesMes = Array.from({ length: 12 }, (_, i) => n(delMes(i)?.unidades));
       return {
         anio,
         venta: n(t.venta),
         ots: n(t.ots),
         unidades: n(t.unidades),
         meses,
+        unidadesMes,
         sedes: porSede.filter((f) => n(f.anio) === anio)
-          .map((f) => ({ sede: f.sede, ots: n(f.ots), venta: n(f.venta) }))
+          .map((f) => ({ sede: f.sede, ots: n(f.ots), unidades: n(f.unidades), venta: n(f.venta) }))
           .sort((a, b) => b.venta - a.venta),
         modelos: porModelo.filter((f) => n(f.anio) === anio)
           .map((f) => ({ modelo: f.modelo, unidades: n(f.unidades), venta: n(f.venta) }))
