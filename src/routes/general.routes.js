@@ -6,7 +6,7 @@ import getStagingStatus from "../controllers/staging.controllers.js";
 import createPlantillaStaging from "../controllers/stagingPlantilla.controllers.js";
 import getImportacionHistorial from "../controllers/importacionHistorial.controllers.js";
 import getDashboardResumen from "../controllers/resumen.controllers.js";
-import getDashboardSeries, { getModelosPorMarca, getPendientesAperturados } from "../controllers/series.controllers.js";
+import getDashboardSeries, { getModelosPorMarca, getFacturacionMarca, getPendientesAperturados } from "../controllers/series.controllers.js";
 import getEmpresasResumen, { getEmpresaDetalle } from "../controllers/empresas.controllers.js";
 import getMargen from "../controllers/margen.controllers.js";
 import getPlanchadoPintura from "../controllers/planchadoPintura.controllers.js";
@@ -93,6 +93,7 @@ router.get("/dashboard/resumen", getDashboardResumen);
 
 router.get("/dashboard/series", getDashboardSeries);
 router.get("/dashboard/modelos-marca", getModelosPorMarca);
+router.get("/dashboard/facturacion-marca", getFacturacionMarca);
 router.get("/dashboard/pendientes-aperturados", getPendientesAperturados);
 router.get("/dashboard/facturacion", getRegistroVentaDashboard);
 router.get("/dashboard/asesores", getRegistroVentaAsesores);

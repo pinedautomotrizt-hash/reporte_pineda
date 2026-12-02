@@ -357,6 +357,84 @@ export const getModelosPorMarca = async (req, res, next) => {
   }
 };
 
+// Facturacion sin IGV de una marca en el año anterior y el actual, para el
+// modal del ranking de modelos. Solo OT en estado FACTURADO; el año y el mes
+// salen de la fecha de cierre (fec_factura viene vacia en el origen). Todas
+// las sedes, sin importar el filtro del dashboard.
+export const getFacturacionMarca = async (req, res, next) => {
+  try {
+    const marca = String(req.query.marca || "").trim().toUpperCase();
+    if (!marca) {
+      return res.status(400).json({ message: "Falta indicar la marca." });
+    }
+    const anioActual = new Date().getFullYear();
+    const anios = [anioActual - 1, anioActual];
+    const params = { marca, desde: `${anios[0]}-01-01`, hasta: `${anioActual + 1}-01-01` };
+    const base = `
+      FROM orden_trabajo
+      WHERE UPPER(TRIM(marca)) = :marca
+        AND UPPER(TRIM(estado)) = 'FACTURADO'
+        AND ${otCloseDateExpr} >= :desde
+        AND ${otCloseDateExpr} < :hasta
+    `;
+
+    const [porMes, porSede, porModelo, totales] = await Promise.all([
+      query(
+        `SELECT YEAR(${otCloseDateExpr}) AS anio, MONTH(${otCloseDateExpr}) AS mes, SUM(${otNetExpr}) AS venta
+         ${base} GROUP BY 1, 2`,
+        params,
+      ),
+      query(
+        `SELECT YEAR(${otCloseDateExpr}) AS anio, local_nombre AS sede,
+                COUNT(DISTINCT nro_orden) AS ots, SUM(${otNetExpr}) AS venta
+         ${base} GROUP BY 1, 2`,
+        params,
+      ),
+      query(
+        `SELECT YEAR(${otCloseDateExpr}) AS anio, COALESCE(NULLIF(TRIM(modelo), ''), 'Sin modelo') AS modelo,
+                COUNT(DISTINCT placa) AS unidades, SUM(${otNetExpr}) AS venta
+         ${base} GROUP BY 1, 2`,
+        params,
+      ),
+      query(
+        `SELECT YEAR(${otCloseDateExpr}) AS anio, COUNT(DISTINCT nro_orden) AS ots,
+                COUNT(DISTINCT NULLIF(TRIM(placa), '')) AS unidades, SUM(${otNetExpr}) AS venta
+         ${base} GROUP BY 1`,
+        params,
+      ),
+    ]);
+
+    const n = (v) => Number(v || 0);
+    const porAnio = anios.map((anio) => {
+      const t = totales.find((f) => n(f.anio) === anio) || {};
+      const meses = Array.from({ length: 12 }, (_, i) =>
+        n(porMes.find((f) => n(f.anio) === anio && n(f.mes) === i + 1)?.venta));
+      return {
+        anio,
+        venta: n(t.venta),
+        ots: n(t.ots),
+        unidades: n(t.unidades),
+        meses,
+        sedes: porSede.filter((f) => n(f.anio) === anio)
+          .map((f) => ({ sede: f.sede, ots: n(f.ots), venta: n(f.venta) }))
+          .sort((a, b) => b.venta - a.venta),
+        modelos: porModelo.filter((f) => n(f.anio) === anio)
+          .map((f) => ({ modelo: f.modelo, unidades: n(f.unidades), venta: n(f.venta) }))
+          .sort((a, b) => b.venta - a.venta),
+      };
+    });
+
+    res.json({
+      marca,
+      anios: porAnio,
+      total: porAnio.reduce((s, a) => s + a.venta, 0),
+      corte: new Date().toISOString().slice(0, 10),
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 // Rangos fijos del histograma de antiguedad (mas anchos que los de "tiempo en
 // taller" en empresas.controllers.js: aqui el backlog se mide en meses, no en dias).
 // Arrastre historico: cuantas OT siguen APERTURADO o CERRADO al cierre del mes
