@@ -7,8 +7,9 @@ import createPlantillaStaging from "../controllers/stagingPlantilla.controllers.
 import getImportacionHistorial from "../controllers/importacionHistorial.controllers.js";
 import getDashboardResumen from "../controllers/resumen.controllers.js";
 import getDashboardSeries, { getModelosPorMarca, getFacturacionMarca, getPendientesAperturados } from "../controllers/series.controllers.js";
-import getEmpresasResumen, { getEmpresaDetalle } from "../controllers/empresas.controllers.js";
+import getEmpresasResumen, { getEmpresaDetalle, getEmpresaMttf, getEmpresaSatisfaccion } from "../controllers/empresas.controllers.js";
 import getMargen from "../controllers/margen.controllers.js";
+import getProyeccionVolumen from "../controllers/proyeccionVolumen.controllers.js";
 import getPlanchadoPintura from "../controllers/planchadoPintura.controllers.js";
 import exportarReporteFacturacion from "../controllers/reportesFacturacion.controllers.js";
 import { login, refresh, me, logout } from "../controllers/auth.controllers.js";
@@ -39,6 +40,7 @@ import {
   getKpiRepuestos,
   getKpiRepuestoDetalle,
 } from "../controllers/kpi.controllers.js";
+import { getKpiClientes, getKpiLeadTime, getKpiSatisfaccion, getKpiTicket } from "../controllers/kpiGeneral.controllers.js";
 
 // 50MB cubre con margen los reportes mas grandes que se han subido hasta ahora (~13.5MB).
 const upload = multer({ dest: "uploads/", limits: { fileSize: 50 * 1024 * 1024 } });
@@ -99,12 +101,15 @@ router.get("/dashboard/facturacion", getRegistroVentaDashboard);
 router.get("/dashboard/asesores", getRegistroVentaAsesores);
 router.get("/dashboard/resumen-mensual", getRegistroVentaResumenMensual);
 router.get("/dashboard/proyeccion-anual", getProyeccionAnual);
+router.get("/dashboard/proyeccion-volumen", getProyeccionVolumen);
 router.get("/dashboard/margen", getMargen);
 router.get("/dashboard/planchado-pintura", getPlanchadoPintura);
 router.get("/dashboard/retencion", getRetencionClientes);
 router.get("/dashboard/asesor-personal", getAsesorPersonalDashboard);
 router.get("/dashboard/empresas", getEmpresasResumen);
 router.get("/dashboard/empresas/:empresa", getEmpresaDetalle);
+router.get("/dashboard/empresas/:empresa/satisfaccion", getEmpresaSatisfaccion);
+router.get("/dashboard/empresas/:empresa/mttf", getEmpresaMttf);
 
 // Catálogo histórico utilizado para clasificar asesores sin reglas fijas en React.
 // La lectura la necesita cualquier usuario autenticado (alimenta el resumen mensual);
@@ -116,6 +121,13 @@ router.post("/configuracion/asesores", requireRole("ADMIN"), upsertAsesorConfigu
 // recorridos entre reemplazos consecutivos de la misma pieza en la misma placa.
 router.get("/dashboard/kpi/repuestos", getKpiRepuestos);
 router.get("/dashboard/kpi/repuestos/:repuesto", getKpiRepuestoDetalle);
+
+// Vista KPI general: ticket, lead time, clientes nuevos y encuestas (CSI/NPS). La clave de la
+// API de encuestas vive solo en el servidor.
+router.get("/dashboard/kpi/ticket", getKpiTicket);
+router.get("/dashboard/kpi/satisfaccion", getKpiSatisfaccion);
+router.get("/dashboard/kpi/lead-time", getKpiLeadTime);
+router.get("/dashboard/kpi/clientes", getKpiClientes);
 
 // Seguimiento de mantenimientos: cada asesora gestiona su cartera. El filtro por
 // asesora lo impone el controlador segun el rol, no el cliente.

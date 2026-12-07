@@ -3,6 +3,7 @@ function currentMonth() {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
 }
 
+  
 // Normaliza los filtros recibidos por query string para los endpoints del dashboard.
 export function parseFilters(req) {
   const month = /^\d{4}-\d{2}$/.test(req.query.month || "")

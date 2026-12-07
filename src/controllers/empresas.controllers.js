@@ -1,5 +1,7 @@
 import { query } from "../db.js";
 import { parseFilters, localClause } from "../utils/expresiones.js";
+import { getKpiRepuestos } from "./kpi.controllers.js";
+import { normalizarCliente, satisfaccionDeCliente, satisfaccionPorCliente } from "../services/satisfaccion.service.js";
 
 const otDateExpr =
   "STR_TO_DATE(NULLIF(TRIM(fec_apertura), ''), '%Y-%m-%d')";
@@ -108,9 +110,12 @@ function moneyByCurrencyKey(rows) {
 
 export default async function getEmpresasResumen(req, res, next) {
   try {
-    const { start, local } = parseFilters(req);
+    const { start, month, local } = parseFilters(req);
     const whereLocal = localClause(local);
     const params = { start, local };
+
+    // Si la API de encuestas no responde, las tarjetas se muestran igual, sin CSI/NPS.
+    const satisfaccionPendiente = satisfaccionPorCliente({ mes: month, sede: local }).catch(() => null);
 
     const [
       porTipoCliente,
@@ -196,6 +201,7 @@ export default async function getEmpresasResumen(req, res, next) {
       facturacionPorClienteMap.set(key, current);
     });
 
+    const satisfaccion = await satisfaccionPendiente;
     const porEmpresaConFacturacion = porEmpresa.map((row) => {
       const facturado = facturacionPorClienteMap.get(row.empresa) || { soles: 0, dolares: 0, comprobantes: 0 };
       return {
@@ -203,6 +209,7 @@ export default async function getEmpresasResumen(req, res, next) {
         monto_facturado_soles: facturado.soles,
         monto_facturado_dolares: facturado.dolares,
         comprobantes_facturados: facturado.comprobantes,
+        satisfaccion: satisfaccion?.get(normalizarCliente(row.empresa)) || null,
       };
     });
 
@@ -819,4 +826,29 @@ export async function getEmpresaDetalle(req, res, next) {
   } catch (error) {
     next(error);
   }
+}
+
+// CSI y NPS de una empresa (encuestas de satisfaccion): mes filtrado y los 6
+// meses anteriores, con el mismo formato que la vista KPI.
+export async function getEmpresaSatisfaccion(req, res, next) {
+  try {
+    const empresa = String(req.params.empresa || "").trim();
+    const { month, local } = parseFilters(req);
+    res.json(await satisfaccionDeCliente({ cliente: empresa, mes: month, sede: local }));
+  } catch (error) {
+    next(error);
+  }
+}
+
+// MTTF de los repuestos de desgaste, solo con los vehiculos de esta empresa.
+// Reusa el calculo de KPI Repuestos. Se incluyen todos sus vehiculos (no solo
+// los de grupo flota) porque el filtro ya es la empresa. Vive bajo
+// /dashboard/empresas para que el rol EMPRESAS tambien lo pueda ver.
+export function getEmpresaMttf(req, res, next) {
+  const query = {
+    empresa: String(req.params.empresa || "").trim(),
+    local: req.query.local,
+    soloFlota: "false",
+  };
+  return getKpiRepuestos({ query }, res, next);
 }

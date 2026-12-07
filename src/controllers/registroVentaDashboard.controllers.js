@@ -1277,6 +1277,10 @@ const getProyeccionAnual = async (req, res, next) => {
 };
 
 export {
+  dedupedDocuments,
+  otDate,
+  saleDate,
+  validDocument,
   getRegistroVentaDashboard,
   getRegistroVentaAsesores,
   getRegistroVentaResumenMensual,
