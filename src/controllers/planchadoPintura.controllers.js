@@ -5,7 +5,8 @@ import { parseFilters, localClause } from "../utils/expresiones.js";
 // pintura. Misma logica que el "Formato de Tiempos con KPIs" del taller:
 //
 // - Paños = cantidad del servicio de pintura (BP0001); horas = cantidad del
-//   planchado (BP0002). El sistema deja en 0 los campos "Nro Paños" y
+//   planchado (BP0002) y de la mano de obra de carroceria en codigos
+//   genericos (ver esHoraDeCarroceria). El sistema deja en 0 los campos "Nro Paños" y
 //   "Horas Hombre", por eso se sacan de las lineas.
 // - Nivel de daño segun horas y paños (QUICK cuenta como LIGERO) y target de
 //   dias por nivel.
@@ -15,6 +16,9 @@ import { parseFilters, localClause } from "../utils/expresiones.js";
 //   produccion (terminadas, lead time, paños, horas, venta y partes) va por
 //   mes de cierre, para que una OT abierta en octubre y cerrada en noviembre
 //   sume en noviembre.
+// - Solo cuentan las OT con trabajo de carroceria: algunas OT se abren como
+//   carroceria solo para cobrar fletes, combustible o lavado, y con lead time
+//   0 inflaban el % dentro de target y bajaban el promedio.
 const TARGETS = Object.freeze({ LIGERO: 4, MEDIANO: 8, PESADO: 16 });
 const esCyP = "UPPER(tipo_ot) LIKE '%CARROCERIA%'";
 const decimal = (column) => `COALESCE(CAST(NULLIF(REPLACE(TRIM(${column}), ',', ''), '') AS DECIMAL(14,2)), 0)`;
@@ -35,6 +39,23 @@ const CAPAS = [
 function capaDe(actividad) {
   const texto = String(actividad || "").toUpperCase();
   return CAPAS.find((capa) => capa.patron.test(texto))?.id || "otros";
+}
+
+// Codigos que no son trabajo de carroceria: FLETES, COMBUSTIBLE, LAVADO BASICO.
+const CODIGOS_SIN_TRABAJO = new Set(["SG0032", "VA0005", "LA00002"]);
+
+// Horas de mano de obra. Callao las registra en BP0002 (planchado); Trujillo
+// ademas usa los codigos genericos SSC000-SSC003 ("MANO DE OBRA", "PLANCHADO",
+// "D/M Y CENTRADO"...). De esos solo cuentan los de mano de obra de
+// carroceria: en ploteos, repuestos o mecanica la cantidad no son horas.
+const CODIGO_PLANCHADO = "BP0002";
+const CODIGO_GENERICO = /^SSC00\d$/;
+const MANO_OBRA_CARROCERIA = /PLANCHAD|CENTRAD|MANO DE OBRA|D\/M|DESMONTAJE|REPARACI[OÓ]N/;
+
+function esHoraDeCarroceria(codigo, actividad) {
+  if (codigo === CODIGO_PLANCHADO) return true;
+  const texto = String(actividad || "").toUpperCase();
+  return CODIGO_GENERICO.test(codigo) && MANO_OBRA_CARROCERIA.test(texto) && !/MEC[AÁ]NIC/.test(texto);
 }
 
 function nivelDanio(panos, horas) {
@@ -100,6 +121,7 @@ function armarOts(lineas) {
         panos: 0,
         horas: 0,
         venta: 0,
+        conTrabajo: false,
         capas: new Map(),
         lineas: [],
       };
@@ -108,8 +130,9 @@ function armarOts(lineas) {
     const codigo = String(linea.codigo_actividad || "").trim().toUpperCase();
     const cantidad = Number(linea.cantidad || 0);
     const venta = Number(linea.venta || 0);
+    if (!CODIGOS_SIN_TRABAJO.has(codigo)) ot.conTrabajo = true;
     if (codigo === "BP0001") ot.panos += cantidad;
-    if (codigo === "BP0002") ot.horas += cantidad;
+    if (esHoraDeCarroceria(codigo, linea.actividad)) ot.horas += cantidad;
     ot.venta += venta;
     const capa = capaDe(linea.actividad);
     ot.capas.set(capa, (ot.capas.get(capa) || 0) + venta);
@@ -122,7 +145,7 @@ function armarOts(lineas) {
     });
   });
 
-  return [...mapa.values()].map((ot) => {
+  return [...mapa.values()].filter((ot) => ot.conTrabajo).map((ot) => {
     const nivel = nivelDanio(ot.panos, ot.horas);
     const nivelKpi = nivel === "QUICK" ? "LIGERO" : nivel;
     const lt = ot.recepcion && ot.fin ? dias(ot.recepcion, ot.fin) : null;
